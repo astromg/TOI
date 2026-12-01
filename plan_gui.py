@@ -747,6 +747,10 @@ class PlanGui(BaseWindow, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget):
     @plan_action(row=True)
     def import_to_manuall(self):                  # uzupelnia nazwe i wspolrzedne w oknie manual
         if self.parent.tel_acces[self.parent.active_tel]:
+          # okno instrumentu pokazuje trwajaca ekspozycje (szare pola) - importu nie mieszamy z jej ustawieniami
+          if self.parent.instGui.ccd_tab.running:
+              self.parent.WarningWindow("Exposure running - import to manual after it ends.")
+              return
           try:
               if self.parent.plan[self.parent.active_tel][self.i]["ob"]["command_name"] == "OBJECT": self.parent.instGui.ccd_tab.inst_Obtype_s.setCurrentIndex(0)
               elif self.parent.plan[self.parent.active_tel][self.i]["ob"]["command_name"] == "ZERO": self.parent.instGui.ccd_tab.inst_Obtype_s.setCurrentIndex(1)

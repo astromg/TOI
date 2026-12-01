@@ -100,9 +100,10 @@ class AuxWindow(BaseWindow):
         if self.tabs.isTabVisible(self.tabs.indexOf(self.optics)):
             self.show_tab(self.optics)
 
-    def set_instrument(self, kind, name):
-        """The instrument window switched to instrument ``name`` of ``kind`` (camera / spectrograph)."""
-        self.calibration.set_instrument(kind, name)
+    def set_instrument(self, kind, name, spec=None):
+        """The instrument window switched to instrument ``name`` of ``kind`` (camera / spectrograph); ``spec`` - its
+        published configuration (calibration eras)."""
+        self.calibration.set_instrument(kind, name, spec)
         if kind == "camera":
             self.focus.set_camera(name)
         self.tabs.setTabText(self.tabs.indexOf(self.calibration), f"Calibration · {name}")
@@ -495,9 +496,9 @@ class CalibrationTab(QStackedWidget):
         for page in self.pages.values():
             self.addWidget(page)
 
-    def set_instrument(self, kind, name):
+    def set_instrument(self, kind, name, spec=None):
         page = self.pages[kind]
-        page.set_instrument(name)
+        page.set_instrument(name, spec)
         self.setCurrentWidget(page)
 
     def updateUI(self):
@@ -514,6 +515,7 @@ class CameraCalibration(QWidget):
         super(CameraCalibration, self).__init__()
         self.parent = parent
         self.instrument = None
+        self.spec = {}              # konfiguracja kamery (ery kalibracji)
         self.mkUI()
         self.flat_records = {}      # {tel: {item: {filtr|"all": {"last": ISO|None}}}} z flat_overwatch
         # rekordy flat po zmianie teleskopu przychodza seriami (25 h historii) - rysujemy raz po serii
@@ -527,8 +529,11 @@ class CameraCalibration(QWidget):
         if not self._update_timer.isActive():
             self._update_timer.start()
 
-    def set_instrument(self, name):
+    def set_instrument(self, name, spec=None):
         self.instrument = name
+        self.spec = spec or {}
+        if self.parent.telescope:
+            self.draw_master_table(self.parent.active_tel)
 
     def updateUI(self):
         if self.parent.telescope:
@@ -625,8 +630,20 @@ class CameraCalibration(QWidget):
         self.flat_table_t.repaint()
 
     # tabela nad flatami: ostatni master zero / dark z journala pipeline ofp (kanaly flat_overwatch zeros / darks,
-    # klucz "all"; limit wieku toi.master_max_days) i ostatni obiekt w dowolnym filtrze (najnowszy z kanalu science)
+    # klucz "all"; limit wieku toi.master_max_days), ostatni sky flat w dowolnym filtrze (szczegoly i kolory w tabeli
+    # filtrow) i ostatni obiekt w dowolnym filtrze (najnowszy z kanalu science)
     MASTERS = {"zeros": "MASTER ZERO", "darks": "MASTER DARK"}
+    # kolumna ERA: era kalibracji z konfiguracji kamery (camera.zero / dark / sky_flats .era) - planrunner wpisuje ja
+    # do FITS ZERO_ERA / DARK_ERA / FLAT_ERA, OFP dobiera po niej kalibracje; "--" - brak w konfiguracji
+    ERA_KEYS = {"zeros": "zero", "darks": "dark", "flats": "sky_flats"}
+    ERA_TIP = ("Calibration era from the camera configuration (zero / dark / sky_flats .era),\n"
+               "written to FITS ZERO_ERA / DARK_ERA / FLAT_ERA; OFP matches the calibrations by era.\n"
+               "\"--\": not in the configuration.")
+
+    def era(self, item):
+        sub = self.spec.get(self.ERA_KEYS[item])
+        v = sub.get("era") if isinstance(sub, dict) else None
+        return "--" if v is None or v == "" else str(v)
 
     def draw_master_table(self, tel):
         records = self.flat_records.get(tel, {})
@@ -660,8 +677,17 @@ class CameraCalibration(QWidget):
             else:
                 cell.setBackground(self.FLAT_OLD)
             self.master_t.setItem(i, 1, cell)
-        self.master_t.setItem(len(self.MASTERS), 0, self._flat_cell("OBJECT", font))
-        self.master_t.setItem(len(self.MASTERS), 1, self._flat_cell(self._age_txt(t0, t_obj), font))
+            self.master_t.setItem(i, 2, self._flat_cell(self.era(item), font))
+        # najnowszy sky flat w dowolnym filtrze, bez koloru (ocena per filtr w tabeli ponizej)
+        flats = [v.get("last") for item in ("flats_evening", "flats_morning")
+                 for v in records.get(item, {}).values() if v.get("last")]
+        row = len(self.MASTERS)
+        self.master_t.setItem(row, 0, self._flat_cell("SKY FLAT", font))
+        self.master_t.setItem(row, 1, self._flat_cell(self._age_txt(t0, utc(max(flats)) if flats else None), font))
+        self.master_t.setItem(row, 2, self._flat_cell(self.era("flats"), font))
+        self.master_t.setItem(row + 1, 0, self._flat_cell("OBJECT", font))
+        self.master_t.setItem(row + 1, 1, self._flat_cell(self._age_txt(t0, t_obj), font))
+        self.master_t.setItem(row + 1, 2, self._flat_cell("", font))
         self.master_t.resizeColumnsToContents()
         self.master_t.repaint()
 
@@ -691,8 +717,9 @@ class CameraCalibration(QWidget):
         self.flat_table_t.verticalHeader().setDefaultSectionSize(10)
         grid.addWidget(self.flat_table_t, 1, 0)
 
-        self.master_t = QTableWidget(len(self.MASTERS) + 1, 2)       # + OBJECT
-        self.master_t.setHorizontalHeaderLabels(["LAST", "AGE"])
+        self.master_t = QTableWidget(len(self.MASTERS) + 2, 3)       # + SKY FLAT, OBJECT
+        self.master_t.setHorizontalHeaderLabels(["LAST", "AGE", "ERA"])
+        self.master_t.horizontalHeaderItem(2).setToolTip(self.ERA_TIP)
         self.master_t.setSelectionMode(QAbstractItemView.NoSelection)
         self.master_t.verticalHeader().hide()
         self.master_t.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -725,7 +752,7 @@ class SpectrographCalibration(QWidget):
         self.parent = parent
         self.mkUI()
 
-    def set_instrument(self, name):
+    def set_instrument(self, name, spec=None):
         self.info_l.setText(f"{name} spectrograph calibration")
 
     def updateUI(self):

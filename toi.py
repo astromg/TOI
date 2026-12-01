@@ -120,6 +120,9 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
         self.planrunnerGui = self.auxGui.planrunner
         self.conditionsGui = self.auxGui.conditions
 
+        # podpowiedzi pol SCIPROG / PI okna instrumentow - kody ocm-plans
+        self.program_codes = read_program_codes(
+            self.local_cfg["toi"].get("codes_yaml", "/data/misc/ocm-plans/codes.yaml"))
         self.instGui = InstrumentGui(self, loop=self.loop, client_api=self.client_api)
         self.planGui = PlanGui(self, loop=self.loop, client_api=self.client_api)
         self.fitsGui = FitsWindow(self)
@@ -1638,6 +1641,21 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
 
 
 
+    def running_ob_block(self):
+        """Tekst OB trwajacego na aktywnym teleskopie (status.toi.<tel>.ob, kto by go nie uruchomil) albo None.
+        Bez ob_done od wyraznie dawna (TOI z planrunnerem padl) - traktujemy jak zakonczony, zeby pola nie zostaly
+        zablokowane na zawsze."""
+        st = self.nats_ob_progress or {}
+        if not st.get("ob_started") or st.get("ob_done") or not st.get("ob_program"):
+            return None
+        try:
+            start, expected = float(st.get("ob_start_time")), float(st.get("ob_expected_time"))
+            if self.time - start > 2 * expected + 600:
+                return None
+        except (TypeError, ValueError):
+            pass
+        return st["ob_program"]
+
     @staticmethod
     def red_progbar_style():
         # pasek postepu OB: blad albo OB trwa ponad 110 % planu - czerwone segmenty
@@ -1646,6 +1664,12 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
 
     async def tel_progress_loop(self):
         while True:
+            # okno instrumentu pokazuje ekspozycje trwajaca na tym teleskopie (szare pola), po koncu znow do edycji
+            try:
+                self.instGui.ccd_tab.show_ob(self.running_ob_block())
+            except Exception as e:
+                logger.warning(f'TOI: running OB in the instrument window: {e!r}')
+
             # obsluga wyswietlania paskow postepu ekspozycji
             try:
                 if "dit_start" in self.nats_ob_progress.keys():
@@ -2856,11 +2880,17 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                     seq = str(ndit)+"/"+str(self.curent_filter)+"/"+str(exp)
                     ok_seq = True
 
-            if ok_name and ok_seq:
+            # SCIPROG i PI wymagane w kazdej ekspozycji (puste / zle = pomaranczowe pole)
+            prog = self.instGui.ccd_tab.program_kw()
+            if prog is None:
+                await self.update_log(f'SCIPROG and PI required', "WARNING", self.active_tel)
+
+            if ok_name and ok_seq and prog is not None:
                 uobi = str(uuid.uuid4())[:8]
-                self.ob[self.active_tel]["block"] = f"SNAP {name} seq={seq}{await self.manual_dome_follow()} uobi={uobi}"
+                self.ob[self.active_tel]["block"] = f"SNAP {name} seq={seq}{await self.manual_dome_follow()}{prog} uobi={uobi}"
                 self.ob[self.active_tel]["meta"]["origin"] = "snap"
                 self.planrunner_start(self.active_tel)
+                self.instGui.ccd_tab.program_used(name)
                 await self.update_log(f'starting planrunner', "TOI RESPONDER", self.active_tel)
 
 
@@ -2934,7 +2964,14 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                 else:
                     theme.paint(self.instGui.ccd_tab.inst_Seq_e, bg="input_bg")
 
-            if ok_name and ok_seq:
+            # SCIPROG i PI wymagane w kazdej ekspozycji, tez kalibracjach (puste / zle = pomaranczowe pole)
+            prog = self.instGui.ccd_tab.program_kw()
+            if prog is None:
+                await self.update_log(f'SCIPROG and PI required', "WARNING", self.active_tel)
+
+            # dawniej przy pustej nazwie / zlej sekwencji ok zostawalo True, a txt nie bylo ustawione (NameError)
+            ok = ok and ok_name and ok_seq and prog is not None
+            if ok:
 
                 if self.instGui.ccd_tab.inst_Obtype_s.currentIndex()==0:
                     txt = f"OBJECT {name} seq={seq}{await self.manual_dome_follow()} "
@@ -2962,16 +2999,19 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                         self.WarningWindow("WARNING: Motors should be ON for DOMEFLAT")
 
                 else:
+                    ok = False
                     await self.update_log(f'not implemented yet', "WARNING", self.active_tel)
 
             if ok:
 
+                txt = txt.rstrip() + prog
                 if self.instGui.ccd_tab.test_c.isChecked():
                     txt = txt + " test=1"
 
                 self.ob[self.active_tel]["block"] = txt
                 self.ob[self.active_tel]["meta"]["origin"] = "manual"
                 self.planrunner_start(self.active_tel)
+                self.instGui.ccd_tab.program_used(name)
                 await self.update_log(f'starting planrunner', "TOI RESPONDER", self.active_tel)
 
         else:
@@ -3044,6 +3084,8 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
     @qs.asyncSlot()
     async def ccd_setReadMode(self):
         await self.update_log(f'set READ MODE', "OPERATOR", self.active_tel)
+        if not hasattr(self.instGui.ccd_tab, "inst_setRead_e"):
+            return          # kamera bez trybow odczytu (CMOS) - nie ma przycisku, wywolanie tylko z zewnatrz
         if self.tel_acces[self.active_tel]:
            i = int(self.instGui.ccd_tab.inst_setRead_e.currentIndex())
            rm = self.instGui.ccd_tab.rm_ids[i]
@@ -3131,7 +3173,8 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                 theme.paint(cam.inst_gain_e, bg="field_bg" if cam.defaults["gain"] in (None, txt) else "warn_soft_bg")
         except Exception:
             pass
-        if self.ccd_readoutmode is not None:
+        # READ MODE tylko w kamerach, ktore go maja (CCD; CmosCamera nie ma tego wiersza)
+        if self.ccd_readoutmode is not None and hasattr(cam, "inst_read_e"):
             rm_id = str(int(self.ccd_readoutmode))
             if rm_id in cam.rm_ids:
                 txt = cam.rm_names[cam.rm_ids.index(rm_id)]
@@ -3160,7 +3203,9 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
         self.ccd_readoutmode = await self.delivered(event, self.ccd.aget_readoutmode)
         if self.ccd_readoutmode is not None:
             self.readoutmode_tel[self.component_tel] = int(self.ccd_readoutmode)
-            if str(int(self.ccd_readoutmode)) not in self.instGui.ccd_tab.rm_ids:
+            cam = self.instGui.ccd_tab
+            # bez trybow w konfiguracji (CMOS) nie ma czego porownywac - bez ostrzezenia przy kazdej zmianie
+            if hasattr(cam, "inst_read_e") and cam.rm_ids and str(int(self.ccd_readoutmode)) not in cam.rm_ids:
                 logger.warning(f'TOI: read mode {int(self.ccd_readoutmode)} of {self.component_tel} '
                                f'not in the camera configuration')
         self.paint_ccd_fields()
@@ -3243,10 +3288,7 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
         await self.update_log(f'mount motors ON/OFF', "OPERATOR", self.active_tel)
         if self.tel_acces[self.active_tel]:
            r = await self.mount.aget_motorstatus()
-           if r=="true":
-               self.mount_motortatus = True
-           else:
-               self.mount_motortatus = False
+           self.mount_motortatus = motors_on(r) is True
            if self.mount_motortatus:
               await self.mount.aput_motoroff()
               await self.update_log(f'setting motors OFF', "TOI RESPONDER", self.active_tel)
@@ -3262,10 +3304,7 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
 
     async def mountMotors_update(self,event):
            r = await self.delivered(event, self.mount.aget_motorstatus)
-           if r=="true":
-               self.mount_motortatus = True
-           else:
-               self.mount_motortatus = False
+           self.mount_motortatus = motors_on(r) is True
 
            if self.mount_motortatus:
                self.mntGui.mntMotors_c.setChecked(True)
@@ -3327,7 +3366,7 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                 motors = await self.read_for_action(self.mount.aget_motorstatus, "mount motor status")
             except LookupError:
                 return
-            if motors == "true":
+            if motors_on(motors) is True:
                 theme.paint(self.mntGui.mntStat_e, fg="bad_fg", bg="field_bg", extra=self.mntGui.STAT_STYLE)
                 await self.dome.aput_dome_follower_off()
                 await self.mount.aput_park()
@@ -3359,7 +3398,7 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                 motors = await self.read_for_action(self.mount.aget_motorstatus, "mount motor status")
             except LookupError:
                 return
-            if motors == "true":
+            if motors_on(motors) is True:
                 self.req_ra=""
                 self.req_dec=""
                 self.req_epoch=""
@@ -3406,7 +3445,7 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
     async def mount_trackOnOff(self):
         await self.update_log(f'mount tracking ON/OFF', "OPERATOR", self.active_tel)
         if self.tel_acces[self.active_tel]:
-            if await self.mount.aget_motorstatus() != "false":
+            if motors_on(await self.mount.aget_motorstatus()) is not False:
                 self.mount_tracking = await self.mount.aget_tracking()     # akcja przycisku - swiezy odczyt z serwera
 
                 if self.mount_tracking:
@@ -3522,9 +3561,12 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
                 self.mntGui.target_e.setText(line)
             self.mntGui.nextRa_e.setText(ob["ra"])
             self.mntGui.nextDec_e.setText(ob["dec"])
-            if "name" in ob.keys():
+            if self.instGui.ccd_tab.running:
+                pass        # okno instrumentu pokazuje trwajaca ekspozycje - nazwy / sekwencji nie podmieniamy
+            elif "name" in ob.keys():
                 self.instGui.ccd_tab.inst_object_e.setText(ob["name"])
-            if "seq" in ob.keys():
+            if "seq" in ob.keys() and not self.instGui.ccd_tab.running:
+                self.instGui.ccd_tab.Select2_r.setChecked(True)    # wiersz Sequence (przelaczenie czysci pole - przed tekstem)
                 self.instGui.ccd_tab.inst_Seq_e.setText(ob["seq"])
             self.mntGui.setEq_r.setChecked(True)
             self.mntGui.updateNextRaDec()
@@ -5092,6 +5134,15 @@ async def run_qt_app():
 
     with open('./toi_config.yaml', 'r') as cfg_file:
         local_cfg = yaml.safe_load(cfg_file)
+    # lokalne nadpisanie (jak w tpg): toi.local_config, tylko zmieniane klucze, laczone klucz po kluczu
+    local_override = os.path.expanduser(local_cfg["toi"].get("local_config") or "")
+    if local_override and os.path.isfile(local_override):
+        try:
+            with open(local_override, 'r') as f:
+                deep_update(local_cfg, yaml.safe_load(f) or {})
+            logger.info(f'TOI: local config loaded from {local_override}')
+        except Exception as e:
+            logger.warning(f'TOI: local config {local_override} not loaded: {e}')
 
     nats_host = local_cfg["toi"]["nats_host"]
     nats_port = local_cfg["toi"]["nats_port"]

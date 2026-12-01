@@ -678,7 +678,7 @@ class MainForm(QWidget):
         tracking = st["mount_tracking"]["val"]
         motors = st["mount_motor"]["val"]
         if slewing is None and tracking is None: return ("text", "--", "idle_fg")
-        if motors == "false": return ("text", "MOTORS OFF", "idle_fg")
+        if motors_on(motors) is False: return ("text", "MOTORS OFF", "idle_fg")
         if slewing: return ("text", "SLEWING", "tab_moving")
         if tracking: return ("text", "TRACKING", "tab_ok")
         return ("text", "IDLE", "idle_fg")

@@ -11,7 +11,7 @@ conditions. It talks to the observatory over NATS (TIC / ocabox). Changes: [Misc
 ## Start
 ```
 cd ~/src/TOI/
-uv run toi                # installed with uv (see Installation), or: ./toi.py
+uv run toi                # first time: see Installation
 ```
 TOI reads `toi_config.yaml` from the current directory and connects to NATS first — without NATS it exits.
 
@@ -152,15 +152,49 @@ alert → Conditions, event with a picture → Pictures.
 - `observers.yaml` — observers list (ASCII only, it goes to FITS); `checklist.yaml` — daily checklist.
 
 ## Installation
-Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11–3.14 (tpg is pinned to its frozen
-production tag `v1.2.0`).
+TOI uses [uv](https://docs.astral.sh/uv/) (since 2026-11-25; before it was Poetry). Python 3.11–3.14; uv downloads a
+suitable Python itself if the system has none. All dependencies come from public GitHub repos over https - no ssh key
+or token is needed. tpg is pinned to its frozen production tag `v1.2.0`.
+
+**1. Install uv** (once per user):
 ```
-git clone https://github.com/astromg/TOI.git
-cd TOI
+curl -LsSf https://astral.sh/uv/install.sh | sh     # then open a new terminal (uv goes to ~/.local/bin)
+```
+
+**2. New installation:**
+```
+git clone https://github.com/astromg/TOI.git ~/src/TOI
+cd ~/src/TOI
+uv sync                   # creates .venv with the versions from uv.lock
+```
+
+**3. Run** (always from the TOI directory - `toi_config.yaml` is read from there):
+```
+cd ~/src/TOI
+uv run toi                # TOI
+uv run nw                 # NATS message inspector
+```
+`uv run` first brings `.venv` in line with `uv.lock` (a second, nothing to do usually), so after `git pull` just run
+it again. Without uv in the PATH (e.g. a desktop launcher): `~/src/TOI/.venv/bin/toi`, started in `~/src/TOI` - this
+skips the check, so run `uv sync` after every `git pull`. `./toi.py` works only inside an activated `.venv`
+(`source .venv/bin/activate`).
+
+**A station that ran TOI with Poetry:** `git pull`, then `uv sync` - it replaces the old Poetry `.venv` (`poetry.lock`
+can be deleted). Change launchers / shortcuts from `poetry run toi` to `uv run toi` (or `.venv/bin/toi`). `../tpg` is
+no longer needed.
+
+**Updating the dependencies** (ocabox, pyaraucaria, ctc, ..., also the astropy IERS table), on one machine:
+```
+uv lock --upgrade         # or only one: uv lock --upgrade-package ocabox
 uv sync
-uv run toi
 ```
-Update the dependencies (ocabox, pyaraucaria, ..., also the astropy IERS table): `uv lock --upgrade && uv sync`.
+check that TOI starts, then commit `uv.lock` - the other stations get the same versions with `git pull` + `uv run toi`.
+
+**Working on ocabox locally:** in `pyproject.toml` swap the `ocabox` line in `[tool.uv.sources]` for the commented
+`path = "../ocabox", editable = true` one and run `uv sync`; do not commit that.
+
+**Problems:** `uv sync` fails on a git dependency → check the network to github.com; `No module named ...` after a
+`git pull` → `uv sync`; to start clean → `rm -rf .venv && uv sync`.
 
 ## FAQ
 

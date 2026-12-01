@@ -18,7 +18,7 @@ TOI's flat root modules are installed editable via `[tool.hatch.build.targets.wh
 
 ```
 uv sync
-uv run toi              # or: ./toi.py
+uv run toi              # or .venv/bin/toi (no sync); ./toi.py only inside an activated .venv
 uv run nw               # runs nats_watch.py (standalone NATS message inspector)
 ```
 
@@ -30,7 +30,9 @@ The app reads `toi_config.yaml` (telescope list, NATS host/port, per-telescope p
 `focus_method(s)` per telescope, `toi.oca_manual_url`, `toi.requests_json`, `toi.observers_reset_ut`, `toi.alive_subjects`, `toi.conditions_subjects`) from the current
 working directory at startup, and connects to NATS before building any GUI — if the NATS connection fails,
 the app logs an error and exits without opening a window. All local configuration lives in
-`toi_config.yaml`.
+`toi_config.yaml`; a machine-local override (as in tpg) is `toi.local_config`, default
+`~/.config/toi/local_config.yaml`: same structure, only the keys to change, merged key by key (`toi_lib.deep_update`)
+— e.g. `toi: {codes_yaml: ~/src/ocm-plans/codes.yaml}` on a development machine.
 
 There is no build step, linter config, or automated test suite wired up (pylint is a listed dependency but
 unconfigured). The `test_geometry_*.py` files at the repo root are standalone manual diagnostic scripts for
@@ -114,16 +116,36 @@ back to `default_layout`. Their `set_initial_geometry` no longer applies (`_geom
   (2026-10-29): `science_instruments(components)` reads the published `observatory.components` (those flagged
   `scientific`, else every camera/spectrograph except guiders), `instrument_class(name, spec)` picks the tab class from
   `INSTRUMENT_CLASSES`, most specific first: `AndorCamera` (`camera_model` "Andor…", no binning/subraster — the widgets
-  exist but are hidden; TOI reads only the binning, Mode / Subraster / PAUSE are disabled "Not used yet"), `CmosCamera` (`camera_kind: cmos`), `BesoSpectrograph`, then the fallbacks
+  exist but are hidden; TOI reads only the binning, Mode / Subraster are disabled "Not used yet"; PAUSE removed 2026-12-01), `CmosCamera` (`camera_kind: cmos`; own settings block: Binning / GAIN / SENSOR TEMP., no READ MODE, Mode, Subraster), `BesoSpectrograph`, then the fallbacks
   `GenericCamera` / `GenericSpectrograph`; all derive from `InstrumentTab` (`detector` = component name, `spec`, `name`
-  = tab title). A new instrument without its own class shows up as generic. The rest of TOI still knows one camera:
+  = tab title). Cameras share `CameraTab` (SCIPROG/PI, exposure rows, Test/Cooler, buttons, running-OB logic, row
+  builders `mk_bin_row` / `mk_gain_row` / `mk_temp_row`); each detector kind builds its settings block in
+  `mk_settings` (`GenericCamera` = CCD, `AndorCamera` its subclass, `CmosCamera`). Widgets a class lacks (READ MODE
+  in CMOS) are checked in toi.py with `hasattr(ccd_tab, ...)`. A new instrument without its own class shows up as generic. The rest of TOI still knows one camera:
   `instGui.ccd_tab` = first camera (a generic `camera` is added if the config has none), `instGui.beso_tab` = first
   spectrograph or None. Camera settings live in the tab, read from its own `spec` by `GenericCamera.load_settings`:
   `gain_names`/`gain_ids`, `rm_names`/`rm_ids` (from `gain_modes`/`readout_modes`, default = `flags: ['default']`),
   `temp_set` (`operation_temperature`), `temp_limits` (`temperature_range`), `defaults` (gain/rm/bin and `temp` =
   operation temperature + upper tolerance: warmer is red); `obstypes`/`modes`/`bins`/`subraster` are class attributes
   (their order is used by index in `plan_gui` and `TOI.ccd_setBin`). The old per-telescope `cfg_inst_*` are gone; toi.py
-  reads `self.instGui.ccd_tab.<setting>`.
+  reads `self.instGui.ccd_tab.<setting>`. SCIPROG / PI (2026-12-01, `InstrumentTab.mk_program_row`): required for every exposure
+  and SNAP (`ccd_startExp` / `ccd_Snap` add ` sciprog=.. pi=..` via `ccd_tab.program_kw()`, None = WARNING); the row
+  is at the top, then a line, the detector line and the rest; white until a START / SNAP fails on them, then orange `warn2_bg` following the
+  typed text until an exposure starts (`program_tried`); editable combos with the codes of ocm-plans `codes.yaml` (`toi.codes_yaml`, read at start by
+  `toi_lib.read_program_codes`), nothing pre-filled (hint "ocm" only in the tooltip); after an exposure
+  (`program_used(name)`) a change of OBJECT NAME clears both. Above the form a grey detector line
+  (`detector_text`): CCD/CMOS from config `camera_kind` (only source - ASCOM SensorType is mono/colour), `camera_model`,
+  and the live `aget_sensorname()` (= FITS INSTRUME) in brackets. Field colours (comment above `GenericCamera.select_row`): grey `field_bg` = shown by TOI,
+  not typed (camera state incl. Binning, progress); white `input_bg` = typed / picked by the operator; orange `warn2_bg`
+  = missing / wrong after START / SNAP; `warn_soft_bg` = camera set other than default; `moving_bg` = change running.
+  N / EXP TIME vs Sequence alternate (`select_row`): the chosen row white, the other grey, empty, label dimmed; code
+  that fills the Sequence must check `Select2_r` first (switching clears the fields). An input field must be painted
+  `input_bg` explicitly - unpainted, the theme palette gives it the grey `field_bg`. Running exposure (2026-12-01): `TOI.tel_progress_loop` calls
+  `ccd_tab.show_ob(TOI.running_ob_block())` every second - the OB text of `status.toi.<tel>.ob` (`ob_program`, whoever
+  started it) while `ob_started` and not `ob_done` (and not older than 2 x expected + 10 min); `show_ob` parses it
+  (`ObsPlanParser`; only OBJECT / ZERO / DARK / SKYFLAT / DOMEFLAT / SNAP) into TYPE, Sequence, OBJECT, SCIPROG, PI, Test,
+  and `set_running(True)` makes them grey and read-only (`ccd_tab.running`), START / SNAP disabled (STOP stays); at the end white again with the values
+  kept, Test back to the operator's. Import to manual (plan) and SEARCH do not touch these fields while `running`.
 - `plan_gui.py` (`PlanGui`, huge file, ~2000+ lines) — observation plan/queue manager: load/edit/reorder
   observing blocks (OBs), talks to `tpg` (`TelescopePlanGenerator`) and `ctc` (`CycleTimeCalc`, cycle-time
   estimation) external libraries, and to `pyaraucaria.obs_plan.obs_plan_parser`/`ob_validator` for parsing. Moon: an OB still ahead whose target at its planned start (`plan_ut`) is closer to the Moon than the TPG limit (`min_moon_dist` of the OB, else `moon_dist` of the telescope in the tpg config) gets a red Moon icon (`Icons/icon_moon.svg`) in column 0 in every mode, and red "Moon dist" in column 3 (`PlanGui.moon_sep_deg` / `moon_limit`). Altitude: column 0 ⚠ orange below `low_alt`, red above `max_alt` - only warnings, TOI does not skip by altitude since 2026-04 (planrunner checks only `min_alt`); every column-0 symbol has a tooltip (`PlanGui.status_tip`). Load / Save Plan use `PlanGui.plan_file_dialog`: the native (GTK/portal) file dialog parented to the plan window, always starting in `/data/misc/` (`PlanGui.PLAN_DIR`); 2026-11-11 it was a Qt dialog because a parentless native one could stay invisible inside the qasync loop - if that comes back, add `DontUseNativeDialog`; parsing
@@ -209,7 +231,9 @@ back to `default_layout`. Their `set_initial_geometry` no longer applies (`_geom
   `spectrograph` → `SpectrographCalibration`, still empty); each instrument tab class in `instrument_gui.py`
   declares `calibration = "camera"|"spectrograph"`, and `InstrumentGui.instrument_changed` switches the page.
   `CameraCalibration` shows last evening/morning sky flats and science per filter from the flat_overwatch
-  subjects (`toi.flat_overwatch_subject` in `toi_config.yaml`, read by `reader_nats_flat_overwatch(item)`),
+  subjects (the master table above: MASTER ZERO / DARK, SKY FLAT (newest, any filter), OBJECT, with column ERA =
+  calibration eras of the selected camera's config `zero/dark/sky_flats.era`, as the planrunner writes them to FITS
+  ZERO_ERA/DARK_ERA/FLAT_ERA; `InstrumentGui.instrument_changed` passes the tab's `spec` to `auxGui.set_instrument`) (`toi.flat_overwatch_subject` in `toi_config.yaml`, read by `reader_nats_flat_overwatch(item)`),
   with a table above it: age of the last master zero / dark (items `zeros` / `darks`, `{"all": {"last"}}`) and of the
   last object in any filter (`draw_master_table`),
   kept per telescope in `flat_records`; the TPG window's "Evening SKYFLATS" / "Morning SKYFLATS" switches (passed to tpg as

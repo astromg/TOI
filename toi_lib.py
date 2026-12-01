@@ -21,6 +21,31 @@ def ToiIcon(name,color,size=15):
 
     return QIcon(pixmap)
 
+def motors_on(val):
+    """Mount motorstatus -> True / False / None (unknown).
+    PRZELOTKA (2026-11-26): iris nie publikuje motorstatus jako "true"/"false" jak reszta,
+    wiec przyjmujemy bool / liczbe / dowolny string typu true/false/on/off/1/0. Usunac gdy iris bedzie spojny.
+    iris podaje stan per os: "AZ on, ZD on" / "AZ off, ZD off" - wszystkie osie on -> True, ktoras off -> False,
+    cos innego (np. nieznane slowo) -> None."""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        v = val.strip().lower()
+        if v in ("true", "on", "1", "yes"):
+            return True
+        if v in ("false", "off", "0", "no"):
+            return False
+        axes = [p.split() for p in v.split(",") if p.strip()]      # iris: "AZ on, ZD on"
+        if axes and all(len(a) == 2 for a in axes):
+            states = [a[1] for a in axes]
+            if all(s == "on" for s in states):
+                return True
+            if any(s == "off" for s in states):
+                return False
+    return None
+
 def get_dic(d, *keys, default=None):
     for key in keys:
         if isinstance(d, dict) and key in d:
@@ -62,6 +87,50 @@ def fits_ascii(txt):
     txt = str(txt).replace("ł", "l").replace("Ł", "L")
     txt = _unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode("ascii")
     return "".join(c for c in txt if 32 <= ord(c) <= 126)
+
+
+def deep_update(base, extra):
+    """Laczy slownik extra z base w miejscu, klucz po kluczu na kazdym poziomie (lokalny konfig nadpisuje pojedyncze
+    pola, nie cale bloki) - jak tpg.config.deep_update."""
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            deep_update(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def program_code_ok(txt):
+    """SCIPROG / PI do OB i naglowka FITS: niepusty, bez spacji (OB dzieli slowa spacjami), samo ASCII,
+    np. ocm, CN2026B-99, mkalusz."""
+    import re as _re
+    return bool(_re.fullmatch(r"[A-Za-z0-9_.+-]+", str(txt or "")))
+
+
+def read_program_codes(path):
+    """Listy kodow ``sciprog`` / ``pi`` z codes.yaml ocm-plans (podpowiedzi w polach SCIPROG / PI okna instrumentow):
+    ``{"sciprog": [...], "pi": [...]}`` w kolejnosci z pliku; bez pliku albo przy innym formacie - puste listy.
+    Wpisy jako lista napisow, lista slownikow (code / id / name) albo slownik (klucze)."""
+    import yaml as _yaml
+    codes = {"sciprog": [], "pi": []}
+    import os as _os
+    path = _os.path.expanduser(str(path))
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = _yaml.safe_load(f) or {}
+    except Exception as e:
+        logging.getLogger(__name__).warning(f'TOI: program codes not read from {path}: {e}')
+        return codes
+    for key in codes:
+        items = data.get(key) if isinstance(data, dict) else None
+        if isinstance(items, dict):
+            items = list(items.keys())
+        for item in items or []:
+            if isinstance(item, dict):
+                item = item.get("code") or item.get("id") or item.get("name")
+            if item is not None and program_code_ok(str(item)):
+                codes[key].append(str(item))
+    return codes
 
 
 def wait_ut_sec(ut, t):
