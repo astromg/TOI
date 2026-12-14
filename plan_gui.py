@@ -1989,7 +1989,9 @@ class PlotWindow(BaseWindow):
                 fontsize = 9
                 tmp_ok = False
                 if self.parent.current_i > -1 and i >= self.parent.current_i: tmp_ok = True
-                if i >= self.parent.next_i: tmp_ok = True
+                # bez Next (next_i == -1) nic nie jest zaplanowane - brak plan_ut, czasy WAIT liczone od teraz;
+                # takich wierszy nie rysujemy (dawniej i >= -1 przepuszczalo caly plan z WAIT-ami do rana)
+                if -1 < self.parent.next_i <= i: tmp_ok = True
                 if 'skip' in self.parent.plan[i]["meta"].keys():
                     if self.parent.plan[i]["meta"]['skip']:
                         tmp_ok = False
@@ -2108,6 +2110,10 @@ class PlotWindow(BaseWindow):
                 self.axes.text(x, 93, name, color=color, rotation=90, fontsize=fs)
                 self.labels_drawn.append(name)
                 last = x if last is None else max(last, x)
+
+            if self.parent.next_i < 0 and self.parent.current_i < 0:
+                self.axes.text(0.5, 0.5, "Next not set - no plan times.\nSelect the first OB and press Next.",
+                               transform=self.axes.transAxes, ha="center", va="center", fontsize=12, color=text_color)
 
             self.axes.set_ylim(0, 90)
             self.axes.set_xlim(self.t0-0.5*ephem.hour,self.t_end+0.5*ephem.hour)

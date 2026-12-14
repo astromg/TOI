@@ -9,17 +9,20 @@ import requests
 # 120 jk15
 # 140 wg25 11116
 
+TEL = "140"
+PORT = "11116"
+
 # Tertiary mirror
 
 # data = {"Action":"selectnasmythport","Parameters":"1"}
-# quest = "http://192.168.7.110:11111/api/v1/telescope/0/action"
+# quest = f"http://192.168.7.{TEL}:{PORT}/api/v1/telescope/0/action"
 # r = requests.put(quest, data=data).json()
 # r = r['Value']
 # print(f"ALPACA: {quest}\n {r}\n")
-#
-#
+
+
 # data ={"Action" :"getcurrentnasmythport" ,"Parameters" :"true"}
-# quest ="http://192.168.7.110:11111/api/v1/telescope/0/action"
+# quest =f"http://192.168.7.{TEL}:{PORT}/api/v1/telescope/0/action"
 # r = requests.put(quest ,data=data).json()
 # r= r['Value']
 # print(f"ALPACA: {quest}\n {r}\n")
@@ -33,9 +36,9 @@ import requests
 
 # ERROR
 
-#
+
 # data ={"Action" :"telescope:errorstring" ,"Parameters" :""}
-# quest ="http://192.168.7.110:11111/api/v1/telescope/0/action"
+# quest =f"http://192.168.7.{TEL}:{PORT}/api/v1/telescope/0/action"
 # r = requests.put(quest ,data=data).json()
 # r= r['Value']
 # print(f"ALPACA: {quest}\n {r}\n")
@@ -58,7 +61,7 @@ import requests
 
 # MOUNT
 
-# quest = "http://192.168.7.140:11116/api/v1/telescope/0/slewing"
+# quest = f"http://192.168.7.{TEL}:{PORT}/api/v1/telescope/0/slewing"
 # r = requests.get(quest)
 # r = r.json()
 # r = r["Value"]
@@ -83,13 +86,13 @@ import requests
 # r = requests.put(quest, data=data).json()
 # print(f"ALPACA: {quest}\n {r}\n")
 
-# quest = "http://192.168.7.140:11116/api/v1/rotator/0/position"
+# quest = f"http://192.168.7.{TEL}:{PORT}/api/v1/rotator/0/position"
 # r = requests.get(quest)
 # r = r.json()
 # r = r["Value"]
 # print(f"ALPACA: {quest}\n {r}\n")
 # #
-# quest = "http://192.168.7.140:11116/api/v1/rotator/0/mechanicalposition"
+# quest = f"http://192.168.7.{TEL}:{PORT}/api/v1/rotator/0/mechanicalposition"
 # r = requests.get(quest)
 # r = r.json()
 # r = r["Value"]
@@ -123,14 +126,14 @@ import requests
 # r = requests.put(quest ,data=data).json() r= r['Value']
 # txt = txt + f"ERROR:  {r}"
 #
-#data = {"Action": "DomeFansTurnOn", "Parameters": ""}
-#quest = "http://192.168.7.110:11111/api/v1/dome/0/action"
-#r = requests.put(quest, data=data).json()
-#r = r['Value']
-#print(r)
+# data = {"Action": "DomeFansTurnOn", "Parameters": ""}
+# quest = f"http://192.168.7.{TEL}:{PORT}/api/v1/dome/0/action"
+# r = requests.put(quest, data=data).json()
+# r = r['Value']
+# print(r)
 
 # data = {"Command": "DomeFansRunning", "Raw": "false"}
-# quest = "http://192.168.7.110:11111/api/v1/dome/0/commandbool"
+# quest = f"http://192.168.7.{TEL}:{PORT}/api/v1/dome/0/commandbool"
 # r = requests.put(quest, data=data).json()
 # r = r['Value']
 # print(r)
