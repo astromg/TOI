@@ -36,7 +36,8 @@ dev = ["pylint>=4.0.4"]
 
 [tool.uv.sources]
 pyaraucaria = { git = "https://github.com/araucaria-project/pyaraucaria.git" }
-ocabox = { git = "https://github.com/araucaria-project/ocabox.git", branch = "instr_first_stage" }
+ocabox = { git = "https://github.com/araucaria-project/ocabox.git" }
+#ocabox = { path = "../ocabox", editable = true }
 ocabox-common = { git = "https://github.com/araucaria-project/ocabox-common.git" }
 tpg = { git = "https://github.com/araucaria-project/tpg.git", tag = "v1.2.0" }  # zamrozony, wersja produkcyjna
 ctc = { git = "https://github.com/araucaria-project/ctc.git" }
