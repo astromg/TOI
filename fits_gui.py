@@ -26,6 +26,11 @@ logger = logging.getLogger(__name__)
 FITS_DISPLAY_MODES = {"full": "Full resolution", "binned": "Binned for display (faster)"}
 FITS_DISPLAY_DEFAULT = "full"
 DISPLAY_TARGET = 2048
+# "full" tylko do takiego dluzszego boku (jk15 4108 jeszcze w pelnej); wieksze obrazy (wg25 CMOS 14208 x 10656, 151 Mpx)
+# binowane i tak - imshow pelnego wg25 w watku GUI trwal ~9 s i ~7 GB RAM; bin 4 -> 3552 x 2664
+FULL_DISPLAY_MAX = 4200
+# skala (image_limits) z probki ~SCALE_SAMPLE pikseli: co 4. piksel (jk15 ~1 Mpx), dla wiekszych obrazow rzadziej
+SCALE_SAMPLE = 1_100_000
 
 
 # mapy kolorow obrazu (menu ⚙ "FITS colormap", QSettings): wielobarwne z rownomiernie rosnaca jasnoscia jak viridis -
@@ -141,9 +146,20 @@ def fits_show_pattern():
 
 
 def display_binning(shape, mode):
-    if mode != "binned" or len(shape) != 2:
+    if len(shape) != 2:
         return 1
-    return max(1, max(shape) // DISPLAY_TARGET)     # jk15 4108 -> 2 (2054 px), 2048 -> 1 (bez zmian)
+    if mode == "binned":
+        return max(1, max(shape) // DISPLAY_TARGET)     # jk15 4108 -> 2 (2054 px), 2048 -> 1 (bez zmian)
+    return max(1, -(-max(shape) // FULL_DISPLAY_MAX))   # "full": do 4200 px bez zmian, wg25 14208 -> 4
+
+
+def scale_sample(image):
+    """probka obrazu do image_limits: co n-ty piksel, n >= 4, tak zeby bylo ~SCALE_SAMPLE pikseli"""
+    image = numpy.asarray(image)
+    if image.ndim != 2:
+        return image
+    step = max(4, int(numpy.sqrt(image.size / SCALE_SAMPLE)))
+    return image[::step, ::step]
 
 
 def bin_image(image, factor):
@@ -157,9 +173,13 @@ def bin_image(image, factor):
 
 def read_fits_image(path, mode):
     """w watku (asyncio.to_thread): czytanie z NFS trwa (jk15 67 MB - ok. 3 s po wifi) - GUI nie moze na nie czekac.
-    Zwraca (obraz, obraz do wyswietlenia, binning); plik zamkniety"""
+    Zwraca (obraz, obraz do wyswietlenia, binning); plik zamkniety.
+    Obraz z pierwszego HDU z danymi: w skompresowanym .fits.fz (wg25) PRIMARY jest pusty, dane sa w HDU 1"""
     with fits.open(path, memmap=False) as hdul:
-        image = numpy.array(hdul[0].data)
+        hdu = next((h for h in hdul if h.is_image and h.data is not None), None)
+        if hdu is None:
+            raise ValueError(f"no image data in {path}")
+        image = numpy.array(hdu.data)
     factor = display_binning(image.shape, mode)
     return image, bin_image(image, factor), factor
 
@@ -281,7 +301,7 @@ class FitsWindow(BaseWindow):
 
             # skala z co 4. piksela, mean i std raz (wczesniej po 2x z calego obrazu - kazde przelaczenie teleskopu
             # wczytuje ostatni obraz, py-spy 2026-11-05)
-            sample = numpy.asarray(self.image)[::4, ::4] if numpy.ndim(self.image) == 2 else self.image
+            sample = scale_sample(self.image)
             vmin, vmax = image_limits(sample, fits_scale())       # kontrast wg ⚙ "FITS scale"
 
             display, f = self.display, self.display_factor

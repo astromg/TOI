@@ -1146,7 +1146,7 @@ wheels = [
 [[package]]
 name = "ocabox"
 version = "2.14.2"
-source = { git = "https://github.com/araucaria-project/ocabox.git?branch=instr_first_stage#8a7bb5aa743ee9d2ff9b553b61f0eb8d7ccec314" }
+source = { git = "https://github.com/araucaria-project/ocabox.git?branch=instr_first_stage#7133364b785c318eee602c8d45cb90bcb3884a61" }
 dependencies = [
     { name = "astropy" },
     { name = "confuse" },

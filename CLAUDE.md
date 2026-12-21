@@ -151,7 +151,10 @@ back to `default_layout`. Their `set_initial_geometry` no longer applies (`_geom
   estimation) external libraries, and to `pyaraucaria.obs_plan.obs_plan_parser`/`ob_validator` for parsing. Moon: an OB still ahead whose target at its planned start (`plan_ut`) is closer to the Moon than the TPG limit (`min_moon_dist` of the OB, else `moon_dist` of the telescope in the tpg config) gets a red Moon icon (`Icons/icon_moon.svg`) in column 0 in every mode, and red "Moon dist" in column 3 (`PlanGui.moon_sep_deg` / `moon_limit`). Altitude: column 0 ⚠ orange below `low_alt`, red above `max_alt` - only warnings, TOI does not skip by altitude since 2026-04 (planrunner checks only `min_alt`); every column-0 symbol has a tooltip (`PlanGui.status_tip`). Load / Save Plan use `PlanGui.plan_file_dialog`: the native (GTK/portal) file dialog parented to the plan window, always starting in `/data/misc/` (`PlanGui.PLAN_DIR`); 2026-11-11 it was a Qt dialog because a parentless native one could stay invisible inside the qasync loop - if that comes back, add `DontUseNativeDialog`; parsing
   and validating OB definitions (see `Plans/*.txt` for the plan file format).
 - `sky_gui.py` (`SkyGui`, `SkyView`) — sky-position radar/visualization of telescope pointing.
-- `fits_gui.py` (`FitsWindow`, `FFS_Worker`) — FITS viewer; runs `pyaraucaria.ffs` star-detection stats in a
+- `fits_gui.py` (`FitsWindow`, `FFS_Worker`) — FITS viewer; `read_fits_image` (in a thread) takes the first HDU with
+  data (`.fits.fz`: PRIMARY empty, data in HDU 1); display "Full resolution" still bins images longer than
+  `FULL_DISPLAY_MAX` 4200 px (wg25 CMOS 14208 x 10656 -> bin 4; full imshow took 9 s in the GUI thread) and the
+  scale sample is ~1 Mpx (`scale_sample`); FFS on wg25 bin 1 takes ~10 s - see `Misc/TODO_ffs_large_frames.md`. Runs `pyaraucaria.ffs` star-detection stats in a
   separate `QThread` (`FFS_Worker`) so image analysis doesn't block the Qt main thread. The worker passes a
   **transposed** image, so FFS x/y are swapped when drawing (stars: `x, y = zip(*coo)`; lines: x = `y0/y1`).
   `FFS(image, saturation=..., autobin=True)` (2k -> bin 2, 4k -> bin 3; falls back to `FFS(image)` with pyaraucaria
