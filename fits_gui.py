@@ -99,6 +99,10 @@ def fits_display_mode():
 
 # typy zdjec (IMAGETYP, downloader param image_type), dla ktorych liczymy FFS: OBJECT, SNAP, FOCUS
 FFS_IMAGE_TYPES = ("science", "snap", "focusing")
+# obrazy o dluzszym boku > FFS_BIN_MIN (wg25 CMOS bin 1: 14208 px) binowane FFS_BIN x FFS_BIN przed FFS: mniej czasu i
+# pamieci, a box=15 obejmuje wtedy cala gwiazde (FWHM wg25 ~30 px; bez binowania zanizone do ~17). Wyniki w pelnych pikselach
+FFS_BIN_MIN = 8000
+FFS_BIN = 2
 
 # oznaczenia gwiazd zmierzonych przez FFS: czerwony pusty kwadrat - gwiazda odrzucona z FWHM klatki (shape poza oknem FFS
 # calc_star_stats 0.55-0.95: < 0.55 paczki, slabe detekcje; > 0.95 kosmik w gwiezdzie); pozostale bez znacznika (pomaranczowe
@@ -169,6 +173,40 @@ def bin_image(image, factor):
         return image
     h, w = (image.shape[0] // factor) * factor, (image.shape[1] // factor) * factor
     return image[:h, :w].reshape(h // factor, factor, w // factor, factor).mean(axis=(1, 3), dtype=numpy.float32)
+
+
+def ffs_to_full(ffs, image, factor, saturation):
+    """wyniki FFS policzonego na obrazie zbinowanym factor x factor -> piksele pelnego obrazu (w miejscu): wspolrzedne,
+    dlugosci, FWHM; min / max / rms / q_sigma z pelnego obrazu (srednia z blokow zaniza szum i maksimum)"""
+    def pos(v):
+        return numpy.asarray(v, dtype=float) * factor + (factor - 1) / 2      # srodek bloku
+
+    if len(ffs.coo):
+        ffs.coo = pos(ffs.coo)
+    if ffs.fwhm is not None:
+        ffs.fwhm = numpy.asarray(ffs.fwhm, dtype=float) * factor
+    for table in (getattr(ffs, "lines", None), getattr(ffs, "bleeds", None)):
+        if table is None or not len(table):
+            continue
+        for name in ("x0", "y0", "x1", "y1"):
+            table[name] = pos(table[name])
+        for name in ("half_width", "width", "length"):
+            if name in table.colnames:
+                table[name] = table[name] * factor
+
+    st = ffs.stats["frame"]
+    for name in ("fwhm", "fwhm_x", "fwhm_y"):
+        if st.get(name) is not None:
+            st[name] = st[name] * factor
+    for name in ("psf_centre_x", "psf_centre_y"):
+        if st.get(name) is not None:
+            st[name] = float(pos(st[name]))
+    st["min"], st["max"] = image.min(), image.max()
+    sample = scale_sample(image)
+    sample = sample[sample < saturation].astype(float)
+    if sample.size:
+        q16, q84 = numpy.percentile(sample, [15.9, 84.1])
+        st["rms"], st["q_sigma"] = float(sample.std()), float(q84 - q16) / 2
 
 
 def read_fits_image(path, mode):
@@ -388,7 +426,7 @@ class FitsWindow(BaseWindow):
                 return
             self.ffs = val
             if len(self.ffs.coo) > 1:
-                self.coo = self.ffs.coo
+                self.coo = numpy.asarray(self.ffs.coo)[:, ::-1]     # FFS: (y, x) -> (x, y) do rysowania
                 self.adu = self.ffs.adu
                 maska1 = numpy.array(self.adu) > self.saturation
                 self.sat_coo = self.coo[maska1]
@@ -426,7 +464,7 @@ class FitsWindow(BaseWindow):
         txt = (f'<span style="color:{red};">WARNING</span>: trailed stars: e <span style="color:{red};"><b>'
                f'{numpy.median(e):.2f}</b></span>')
         if abs(z) >= 0.7:       # kierunek tylko przy zgodnych katach - dlugie slady mierzone w kawalkach daja rozrzut
-            txt += f' @ {(90 - numpy.degrees(0.5 * numpy.angle(z))) % 180:.0f}&deg;'     # obraz transponowany (FFS_Worker)
+            txt += f' @ {numpy.degrees(0.5 * numpy.angle(z)) % 180:.0f}&deg;'
         return txt
 
     def _band(self, x0, y0, x1, y1, width, color, alpha):
@@ -475,12 +513,11 @@ class FitsWindow(BaseWindow):
         if pattern is None:
             return None
         if pattern == "linear":
-            # kat z obrazu transponowanego (FFS_Worker): w obrazie 90 - theta, od osi x
-            ang = (90 - numpy.degrees(st["psf_theta_mean"])) % 180
+            ang = numpy.degrees(st["psf_theta_mean"]) % 180        # od osi x obrazu
             txt = f'<b>linear</b> e {st["psf_e_mean"]:.2f} @ {ang:.0f}&deg;'
         elif pattern in ("radial", "tangential"):
             txt = (f'<b>{pattern}</b> e {self._pattern_strength():.2f} '
-                   f'(centre {st["psf_centre_y"]:.0f}, {st["psf_centre_x"]:.0f})')       # x <-> y: transpozycja
+                   f'(centre {st["psf_centre_x"]:.0f}, {st["psf_centre_y"]:.0f})')
             if pattern == "tangential" and numpy.isfinite(st.get("psf_rot_deg", numpy.nan)):
                 txt += f' rot {st["psf_rot_deg"]:.3f}&deg;'
         else:
@@ -519,9 +556,8 @@ class FitsWindow(BaseWindow):
         # przerwa na gwiazde: PATTERN_GAP_FWHM x FWHM gwiazdy, nie mniej niz PATTERN_GAP_MIN boku obrazu
         fw = numpy.asarray(getattr(self.ffs, "fwhm", numpy.full(n, numpy.nan)), dtype=float)[:n][m]
         gap = numpy.maximum(numpy.nan_to_num(PATTERN_GAP_FWHM * fw), PATTERN_GAP_MIN * max(h, w))
-        # theta z obrazu transponowanego: kierunek (cos t, sin t) w (kolumna, wiersz) transpozycji = (sin t, cos t) w (x, y)
-        ux, uy = numpy.sin(t[m]), numpy.cos(t[m])
-        X, Y = coo[m, 0], coo[m, 1]
+        ux, uy = numpy.cos(t[m]), numpy.sin(t[m])
+        X, Y = coo[m, 1], coo[m, 0]                                 # coo z FFS: (y, x)
         nan = numpy.full_like(X, numpy.nan)
         a, b = gap, gap + arm                                       # dwa ramiona od przerwy na zewnatrz
         xs = numpy.column_stack([X - b * ux, X - a * ux, nan, X + a * ux, X + b * ux, nan])
@@ -533,7 +569,7 @@ class FitsWindow(BaseWindow):
             if sel.any():
                 self._overlays += self.axes.plot(xs[sel].ravel(), ys[sel].ravel(), color=col, lw=1.2, alpha=0.9)
         if strong and pattern in ("radial", "tangential"):
-            cx, cy = st["psf_centre_y"], st["psf_centre_x"]          # x <-> y: transpozycja
+            cx, cy = st["psf_centre_x"], st["psf_centre_y"]
             if not (numpy.isfinite(cx) and numpy.isfinite(cy)):
                 return
             if self.in_image(cx, cy):
@@ -710,9 +746,8 @@ class FitsWindow(BaseWindow):
                     if fits_show_trails(self.parent.local_cfg["toi"].get("show_trails", True)):
                         overlay = FITS_CMAPS[fits_cmap()][1]
                         for row, is_spike, is_bleed in zip(lines, spike, bleed):
-                            # FFS liczy na obrazie transponowanym (FFS_Worker): x linii = wiersz obrazu
                             hw = row["half_width"] if "half_width" in lines.colnames else 3.0
-                            seg = (row["y0"], row["x0"], row["y1"], row["x1"])
+                            seg = (row["x0"], row["y0"], row["x1"], row["y1"])
                             if is_spike or is_bleed:        # bez ostrzezenia, slabszy pas
                                 self._band(*seg, self._band_width(hw), overlay, OTHER_BAND_ALPHA)
                             else:
@@ -771,8 +806,8 @@ class FitsWindow(BaseWindow):
                 if sat_bleeds is not None and len(sat_bleeds):
                     n_bleeds += len(sat_bleeds)
                     if fits_show_saturated(self.parent.local_cfg["toi"].get("show_sat_stars", True)):
-                        for row in sat_bleeds:      # FFS na obrazie transponowanym: (x, y) obrazu = (y, x) FFS
-                            self._band(row["y0"], row["x0"], row["y1"], row["x1"], self._band_width(row["width"] / 2),
+                        for row in sat_bleeds:
+                            self._band(row["x0"], row["y0"], row["x1"], row["y1"], self._band_width(row["width"] / 2),
                                        SATURATED_STAR_COLOR, OTHER_BAND_ALPHA)
                 if n_bleeds:
                     txt = txt + f'bleed trails:  <i>{n_bleeds}</i> <br>'
@@ -871,7 +906,8 @@ class FFS_Worker(QtCore.QObject):
 
     def __init__(self, image, saturation = 45000, token=0):
         super(FFS_Worker, self).__init__()
-        self.image = np.transpose(image)
+        # bez transpozycji (do 2026-12): na 151 Mpx wg25 spowalniala FFS ~2.5x (maski w innym ukladzie pamieci niz obraz)
+        self.image = image
         self.saturation = saturation
         self.token = token
 
@@ -880,10 +916,12 @@ class FFS_Worker(QtCore.QObject):
         try:
             # autobin: obraz zbinowany do tla, linii i detekcji (2k -> bin 2, 4k -> bin 3), gwiazdy
             # mierzone na oryginale; pyaraucaria z mastera (<= 2.14.5) nie zna autobin - wtedy bez binowania
+            factor = FFS_BIN if max(self.image.shape) > FFS_BIN_MIN else 1
+            image = bin_image(self.image, factor)
             try:
-                self.ffs = FFS(self.image, saturation=self.saturation, autobin=True)
+                self.ffs = FFS(image, saturation=self.saturation, autobin=True)
             except TypeError:
-                self.ffs = FFS(self.image)
+                self.ffs = FFS(image)
             self.ffs.saturation = self.saturation       # master: saturacja tylko jako atrybut
             # gwiazdy do FWHM klatki: mgorski_dev - okno shape 0.55-0.95 (< 3 dobrych -> NaN), master - clipping
             self.ffs.calc_frame_fwhm(threshold=10, fwhm=5, box=15, N_stars=50)
@@ -892,6 +930,8 @@ class FFS_Worker(QtCore.QObject):
                 self.ffs.calc_star_field_stats()
             except Exception as e:
                 logger.debug(f'TOI FITS: star field stats: {e!r}')
+            if factor > 1:
+                ffs_to_full(self.ffs, self.image, factor, self.saturation)
         except Exception as e:
             logger.warning(f'TOI FITS: FFS failed: {e!r}')
             self.ffs = None
