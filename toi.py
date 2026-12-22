@@ -1219,6 +1219,15 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
             except AttributeError:
                 logger.error('ocaboc version >= 2.3.3 needed')
 
+        # wartosci kamery poprzedniego teleskopu: zerowane po zatrzymaniu jego subskrypcji (spoznione zdarzenie nie wpisze
+        # ich z powrotem), przed nowymi - inaczej pierwsze zdarzenie nowej kamery malowalo reszte pol starymi wartosciami
+        self.ccd_binx = None
+        self.ccd_biny = None
+        self.ccd_gain = None
+        self.ccd_readoutmode = None
+        self.ccd_temp = None
+        self.ccd_temp_set = None
+
         self.telescope = self.observatory_model.get_telescope(self.active_tel)
         self.user = self.telescope.get_access_grantor()
         self.dome = self.telescope.get_dome()
@@ -5009,6 +5018,8 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
         self.binxy_changed = False
         self.ccd_binx = None
         self.ccd_biny = None
+        self.ccd_gain = None            # czytane, zanim przyjdzie pierwsza wartosc z kamery (paint_ccd_fields)
+        self.ccd_readoutmode = None
         self.ccd_temp_set = None
         self.ccd_temp = None
 
