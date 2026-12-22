@@ -22,7 +22,6 @@ import ephem
 import numpy
 import requests
 import yaml
-from pathlib import Path
 from typing import Optional, Dict, Union, Any, Tuple
 import qasync as qs
 from astropy.utils import iers
@@ -54,7 +53,7 @@ from sky_gui import SkyGui
 from events_gui import AlertsWindow
 from guider_client import GuiderLink
 from obs_gui import ObsGui, ObserversWindow, SoundTestWindow
-from fits_gui import read_fits_image, fits_display_mode
+from fits_gui import read_fits_image, find_last_fits, fits_display_mode
 from toi_subjects import subject, toi_publisher, history_reader, MESSAGES_READ, FLAT_OVERWATCH_ITEMS
 from toi_theme import theme
 from optics_model import OpticsModel
@@ -2817,21 +2816,23 @@ class TOI(QtWidgets.QWidget, BaseAsyncWidget, metaclass=MetaAsyncWidgetQtWidget)
         # nowsze zdjecie albo zmieni sie teleskop, ten wynik jest wyrzucany (fitsGui.load_token)
         self.fitsGui.load_token += 1
         token, tel = self.fitsGui.load_token, self.active_tel
-        path = self.cfg_tel_directory + "last_shoot.fits"
-        if Path(path).is_file():
-            path = os.path.realpath(path)       # last_shoot.fits to link - przestawia sie na kolejne zdjecie
+        param = get_dic(self.fits_downloader_data, "param") or {}
+        tel_directory = self.cfg_tel_directory
+        path = await asyncio.to_thread(find_last_fits, tel_directory, param)
+        if path is not None:
             try:
                 image, display, factor = await asyncio.to_thread(read_fits_image, path, fits_display_mode())
             except Exception as e:
                 logger.warning(f'TOI: cannot read {path}: {e!r}')
                 return
         else:
-            logger.warning(f'Attepmt to download image directly, no {self.cfg_tel_directory}')
+            logger.warning(f'TOI: no image to show: {tel_directory}last_shoot.fits is missing or a broken link, '
+                           f'{param.get("raw_file_name")} not found in raw/')
             image, display, factor = numpy.zeros((100, 100)), None, 1
         if token != self.fitsGui.load_token or tel != self.active_tel:
             return
         self.image = image
-        self.fitsGui.updateImage(image, display, factor, name=os.path.basename(path))
+        self.fitsGui.updateImage(image, display, factor, name=os.path.basename(path) if path else None)
 
     @qs.asyncSlot()
     async def ccd_Snap(self):

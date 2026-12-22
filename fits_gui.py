@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import os
 import numpy as np
 
 from PyQtX import QtCore, QtGui
@@ -207,6 +208,27 @@ def ffs_to_full(ffs, image, factor, saturation):
     if sample.size:
         q16, q84 = numpy.percentile(sample, [15.9, 84.1])
         st["rms"], st["q_sigma"] = float(sample.std()), float(q84 - q16) / 2
+
+
+# TODO: obejscie, do USUNIECIA, gdy downloader OFP zacznie przestawiac last_shoot.fits na wg25 (2026-12-22): wtedy w
+# TOI.new_fits znowu tylko realpath(last_shoot.fits). Opis: Misc/TODO_last_shoot_wg25.md
+def find_last_fits(tel_directory, param):
+    """Sciezka ostatniego zdjecia albo None; w watku (NFS). Zwykle cel linku last_shoot.fits; gdy link jest zerwany albo
+    wskazuje inny plik niz wiadomosc downloadera (wg25, 2026-12: link stal od 3 XII) - plik z wiadomosci (`param`)"""
+    link = os.path.realpath(os.path.join(tel_directory, "last_shoot.fits"))     # link przestawia sie na kolejne zdjecie
+    link_ok = os.path.isfile(link)
+    name = os.path.basename(str((param or {}).get("raw_file_name") or ""))
+    if name and not (link_ok and os.path.basename(link) == name):
+        folder = str(param.get("raw_file_folder") or "")
+        raw = os.path.join(tel_directory, "raw")
+        paths = [os.path.join(raw, folder, name)] if folder else []             # folder bezwzgledny - join bierze go
+        parts = name.split("_")                                                 # wg25m_1397_21370.fits.fz -> raw/1397/
+        if len(parts) > 2:
+            paths.append(os.path.join(raw, parts[1], name))
+        for path in paths:
+            if os.path.isfile(path):
+                return path
+    return link if link_ok else None
 
 
 def read_fits_image(path, mode):
